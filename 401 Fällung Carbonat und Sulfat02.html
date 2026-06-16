@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Barium-Fällung & Säure-Reaktion – Teilchenebene</title>
+<style>
+body {
+  margin: 0;
+  font-family: system-ui;
+  background: #e8eef7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+h1 { margin-top: 20px; }
+.controls { display: flex; gap: 20px; margin: 10px; flex-wrap: wrap; }
+button {
+  padding: 10px 16px;
+  border-radius: 20px;
+  border: none;
+  cursor: pointer;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+.beaker-row {
+  display: flex;
+  gap: 30px;
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+.beaker {
+  width: 220px;
+  height: 300px;
+  cursor: pointer;
+  position: relative;
+}
+.beaker.selected .glass {
+  box-shadow: 0 0 0 4px #6aa0ff;
+}
+.glass {
+  width: 100%;
+  height: 240px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.7), rgba(255,255,255,0.2));
+  box-shadow: inset 0 0 0 2px rgba(255,255,255,0.7),
+              inset 0 0 0 1px rgba(120,140,170,0.4),
+              0 10px 18px rgba(0,0,0,0.25);
+  position: relative;
+  overflow: hidden;
+}
+.water {
+  position: absolute;
+  bottom: 0;
+  width: 90%;
+  left: 5%;
+  height: 70%;
+  background: linear-gradient(180deg, rgba(170,200,255,0.9), rgba(90,140,210,0.95));
+  border-radius: 14px;
+  overflow: hidden;
+}
+canvas {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+.stoffebene {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 0px;
+  background: rgba(240,240,240,0.6);
+  border-top: 1px solid rgba(200,200,200,0.8);
+  transition: height 0.3s ease;
+  z-index: 0;
+}
+</style>
+</head>
+<body>
+
+<h1>Barium-Fällung & Säure-Reaktion – Teilchenebene</h1>
+
+<div class="controls">
+  <button id="baBtn">Ba²⁺ hinzufügen (3 Ionen)</button>
+  <button id="acidBtn">Säure hinzufügen (BaCO₃ → CO₂)</button>
+  <span>Ausgewählt: <b id="status">Keiner</b></span>
+</div>
+
+<div class="beaker-row">
+
+  <div class="beaker" data-id="Na2CO3">
+    <div class="glass">
+      <div class="water">
+        <div class="stoffebene" data-layer></div>
+        <canvas></canvas>
+      </div>
+    </div>
+    <div>Na₂CO₃(aq)</div>
+  </div>
+
+  <div class="beaker" data-id="Na2SO4">
+    <div class="glass">
+      <div class="water">
+        <div class="stoffebene" data-layer></div>
+        <canvas></canvas>
+      </div>
+    </div>
+    <div>Na₂SO₄(aq)</div>
+  </div>
+
+  <div class="beaker" data-id="H2O">
+    <div class="glass">
+      <div class="water">
+        <div class="stoffebene" data-layer></div>
+        <canvas></canvas>
+      </div>
+    </div>
+    <div>H₂O</div>
+  </div>
+
+</div>
+
+<script>
+// CONFIG
+const ANION_COUNT = 9;
+const BA_PER_CLICK = 3;
+const REACTION_INTERVAL = 350;
+
+// Teilchengröße & Geschwindigkeit
+const RADIUS = 10;
+const SPEED = 0.9;     // <<< SCHNELLERE TEILCHEN
+
+// Stoffebene
+const PRECIP_HEIGHT_PER = 4.5;
+
+// Reaktionsradius
+const REACT_DIST = (RADIUS * 3.2) ** 2;
+
+// Sinkgeschwindigkeit
+const PRECIP_SINK = 0.65;
+
+// Gas-Aufstieg
+const GAS_SPEED = 0.55;
+
+let selected = null;
+
+// MODEL
+const beakers = [];
+
+document.querySelectorAll(".beaker").forEach(b => {
+  const id = b.dataset.id;
+  const canvas = b.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  const layer = b.querySelector("[data-layer]");
+  const rect = b.querySelector(".water").getBoundingClientRect();
+
+  canvas.width = rect.width;
+  canvas.height = rect.height;
+
+  const model = {
+    id,
+    el: b,
+    ctx,
+    canvas,
+    layer,
+    width: rect.width,
+    height: rect.height,
+    anionType: id === "Na2CO3" ? "CO3" : id === "Na2SO4" ? "SO4" : null,
+    anions: [],
+    bariums: [],
+    precip: [],
+    gas: []
+  };
+
+  if (model.anionType) {
+    for (let i = 0; i < ANION_COUNT; i++) model.anions.push(randomParticle(model));
+  }
+
+  beakers.push(model);
+
+  b.addEventListener("click", () => {
+    document.querySelectorAll(".beaker").forEach(x => x.classList.remove("selected"));
+    b.classList.add("selected");
+    selected = model;
+    document.getElementById("status").textContent = model.id;
+  });
+});
+
+// RANDOM PARTICLE
+function randomParticle(beaker) {
+  return {
+    x: Math.random() * (beaker.width - 2*RADIUS) + RADIUS,
+    y: Math.random() * (beaker.height - 2*RADIUS) + RADIUS,
+    vx: (Math.random() - 0.5) * SPEED,
+    vy: (Math.random() - 0.5) * SPEED
+  };
+}
+
+// ADD Ba2+
+document.getElementById("baBtn").onclick = () => {
+  if (!selected) return;
+  for (let i = 0; i < BA_PER_CLICK; i++) {
+    selected.bariums.push(randomParticle(selected));
+  }
+};
+
+// ADD ACID
+document.getElementById("acidBtn").onclick = () => {
+  if (!selected) return;
+  dissolveBaCO3(selected);
+};
+
+// DISSOLVE BaCO3 → CO2
+function dissolveBaCO3(beaker) {
+  const toRemove = beaker.precip.filter(p => p.type === "BaCO3").slice(0, 6);
+  toRemove.forEach(p => {
+    beaker.gas.push({ x: p.x, y: p.y, vy: GAS_SPEED });
+    beaker.precip.splice(beaker.precip.indexOf(p), 1);
+  });
+  updateLayer(beaker);
+}
+
+// UPDATE LAYER HEIGHT
+function updateLayer(beaker) {
+  const count = beaker.precip.length;
+  beaker.layer.style.height = (count * PRECIP_HEIGHT_PER) + "px";
+}
+
+// >>> ANZIEHUNG ZWISCHEN Ba2+ UND CO3(2-)
+function attract(ba, an, strength = 0.004) {
+  const dx = an.x - ba.x;
+  const dy = an.y - ba.y;
+  const distSq = dx*dx + dy*dy;
+
+  if (distSq < 20) return;
+
+  const dist = Math.sqrt(distSq);
+  const ax = (dx / dist) * strength;
+  const ay = (dy / dist) * strength;
+
+  ba.vx += ax;
+  ba.vy += ay;
+  an.vx -= ax * 0.3;
+  an.vy -= ay * 0.3;
+}
+
+// ANIMATION LOOP
+function loop() {
+  beakers.forEach(updateBeaker);
+  beakers.forEach(drawBeaker);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// UPDATE PARTICLES
+function updateBeaker(b) {
+  const W = b.width, H = b.height;
+
+  function move(p) {
+    p.x += p.vx;
+    p.y += p.vy;
+    if (p.x < RADIUS || p.x > W - RADIUS) p.vx *= -1;
+    if (p.y < RADIUS || p.y > H - RADIUS) p.vy *= -1;
+  }
+
+  b.anions.forEach(move);
+  b.bariums.forEach(move);
+
+  // >>> ANZIEHUNG AKTIVIEREN
+  if (b.anionType === "CO3") {
+    for (let ba of b.bariums) {
+      for (let an of b.anions) {
+        attract(ba, an);
+      }
+    }
+  }
+
+  // precip sinking
+  b.precip.forEach(p => {
+    p.y += PRECIP_SINK;
+    if (p.y > H - RADIUS) p.y = H - RADIUS;
+  });
+
+  // gas rising
+  for (let i = b.gas.length - 1; i >= 0; i--) {
+    b.gas[i].y -= b.gas[i].vy;
+    if (b.gas[i].y < -20) b.gas.splice(i, 1);
+  }
+}
+
+// DRAW
+function drawBeaker(b) {
+  const ctx = b.ctx;
+  ctx.clearRect(0,0,b.width,b.height);
+
+  // precip behind ions
+  b.precip.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, RADIUS-2, 0, Math.PI*2);
+    ctx.fillStyle = p.type === "BaCO3" ? "rgba(240,230,180,0.9)" : "rgba(255,255,255,0.9)";
+    ctx.fill();
+  });
+
+  // anions
+  b.anions.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, RADIUS, 0, Math.PI*2);
+    ctx.fillStyle = b.anionType === "CO3" ? "#ffb347" : "#ff7f7f";
+    ctx.fill();
+    ctx.fillStyle = "#000";
+    ctx.font = "10px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText(b.anionType === "CO3" ? "CO₃²⁻" : "SO₄²⁻", p.x, p.y+3);
+  });
+
+  // barium
+  b.bariums.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, RADIUS, 0, Math.PI*2);
+    ctx.fillStyle = "#7fd1ff";
+    ctx.fill();
+    ctx.fillStyle = "#003";
+    ctx.font = "10px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("Ba²⁺", p.x, p.y+3);
+  });
+
+  // gas
+  b.gas.forEach(g => {
+    ctx.beginPath();
+    ctx.arc(g.x, g.y, RADIUS-4, 0, Math.PI*2);
+    ctx.fillStyle = "rgba(255,255,255,0.8)";
+    ctx.fill();
+    ctx.strokeStyle = "#aac";
+    ctx.stroke();
+    ctx.fillStyle = "#334";
+    ctx.font = "8px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("CO₂", g.x, g.y+2);
+  });
+}
+
+// REACTION TIMER
+setInterval(() => {
+  beakers.forEach(b => {
+    if (!b.anionType) return;
+    for (let i = 0; i < b.bariums.length; i++) {
+      for (let j = 0; j < b.anions.length; j++) {
+        const ba = b.bariums[i];
+        const an = b.anions[j];
+        const dx = ba.x - an.x;
+        const dy = ba.y - an.y;
+        if (dx*dx + dy*dy < REACT_DIST) {
+          const type = b.anionType === "CO3" ? "BaCO3" : "BaSO4";
+          b.precip.push({ x: (ba.x+an.x)/2, y: (ba.y+an.y)/2, type });
+          b.bariums.splice(i,1);
+          b.anions.splice(j,1);
+          updateLayer(b);
+          return;
+        }
+      }
+    }
+  });
+}, REACTION_INTERVAL);
+</script>
+
+</body>
+</html>
